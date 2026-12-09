@@ -108,7 +108,9 @@ table.tl tr.tot td{font-weight:700;border-top:2px solid var(--ln);padding-top:6p
 #cam .cats button i{font-style:normal;opacity:.7;margin-left:3px}
 #cam .cats .sep{flex-basis:100%;height:0}
 #cam .cats button.sub{border-style:dashed;font-size:12.5px}
-#cam .cats button.sub.on{border-style:solid}
+#cam .cats button.sub.cur{border-style:solid;border-color:#ffd400;color:#ffd400;box-shadow:0 0 0 2px #ffd400 inset}
+#cam .cats button.sub.on.cur{color:#fff}
+#cam .cats button.sub.on{border-style:solid;background:#12893a;border-color:#12893a;color:#fff}
 #camctx{flex-basis:100%;color:#ffd400;font-size:12.5px;font-weight:650;padding:0 4px}
 #shut{position:absolute;width:76px;height:76px;border-radius:50%;border:5px solid rgba(255,255,255,.85);background:#fff;right:24px;top:50%;transform:translateY(-50%)}
 #shut:active{background:#ccc}
@@ -193,8 +195,9 @@ const subName = (cat, sub) => { const x = CAT[cat] && CAT[cat].subs.find(s => s[
 function subReq(I, cat, sub){ const x = CAT[cat].subs.find(s => s[0] === sub); if (x[2]) return true;
   if (cat === "close" && sub === "seal") return I.seal === "+"; if (cat === "close" && sub === "logger") return !!(I.logger || "").trim();
   if (cat === "perev") return I.pos.some(p => isKg(p.unit)); return false; }
-function missingSubs(I){ const have = new Set(S.photos.map(p => p.cat + "|" + (p.sub || ""))), out = [];
-  for (const c of CATS) for (const [sub, nm] of c.subs) if (subReq(I, c.id, sub) && !have.has(c.id + "|" + sub)) out.push({cat:c.id, sub, name:`${c.name}: ${nm}`}); return out; }
+function isShot(I, cat, sub){ return !!((I.shot || {})[cat + "|" + sub]) || S.photos.some(p => p.cat === cat && p.sub === sub); }
+function missingSubs(I){ const n = {}, out = []; S.photos.forEach(p => n[p.cat] = (n[p.cat] || 0) + 1);
+  for (const c of CATS) for (const [sub, nm] of c.subs) if (subReq(I, c.id, sub) && !(n[c.id] && isShot(I, c.id, sub))) out.push({cat:c.id, sub, name:`${c.name}: ${nm}`}); return out; }
 function fixPhoto(ph){ if (ph.cat === "measure"){ ph.cat = "quality"; ph.sub = ph.sub || "cal"; } else if (ph.cat === "load"){ ph.cat = "close"; } if (!CAT[ph.cat]) ph.cat = "general"; ph.sub = ph.sub || ""; return ph; }
 // ---------- правило выборки: сколько коробов/мешков и с какого числа паллет (по числу паллет позиции и товарной группе)
 const GRP = {ot:"Огурцы/томаты", green:"Зелень/салат", mush:"Грибы", berry:"Ягоды", gen:"Общий", bmono:"Борщевая — моно", bmix:"Борщевая — микс"};
@@ -216,7 +219,7 @@ function fixInsp(I){ // привести инспекцию к текущей м
   if (I.seal && I.seal !== "+" && I.seal !== "-"){ I.sealNo = I.seal; I.seal = "+"; } I.sealNo = I.sealNo || "";
   for (const p of I.pos){ if (!p.units) p.units = num(p.qty) != null ? [{...UNIT_DEF(), w:p.qty, tare:p.tare, ns:p.ns, waste:p.waste, noncal:p.noncal, e1:p.extra1, e2:p.extra2}] : [];
     if (!p.defSel){ p.defSel = {ns:[], w:[]}; p.defOther = p.defects || ""; } p.defOther = p.defOther || ""; p.grp = p.grp || ""; p.under = p.under || ""; syncPos(p); }
-  ensureAct(I); return I; }
+  I.shot = I.shot || {}; ensureAct(I); return I; }
 function syncPos(p){ // итоги позиции = сумма по коробам/мешкам; текст дефектов — из отмеченных в справочнике
   const sum = k => { const v = p.units.map(u => num(u[k])).filter(x => x != null); return v.length ? String(Math.round(v.reduce((a,b) => a+b, 0) * 1000) / 1000).replace(".", ",") : ""; };
   if (p.units.length){ p.qty = sum("w"); p.tare = sum("tare"); p.ns = sum("ns"); p.waste = sum("waste"); p.noncal = sum("noncal"); const xc = extraCols(p.name), has = k => xc.some(c => c.k === k), avg = k => { const v = p.units.map(u => num(u[k])).filter(x => x != null); return v.length ? String(Math.round(v.reduce((a,b) => a+b, 0) / v.length * 10) / 10).replace(".", ",") : ""; };
@@ -754,9 +757,9 @@ async function setTorch(on){ if (!track) return; try { await track.applyConstrai
 function hideWarn(){ clearTimeout(warnT); warnId = null; $("#camwarn").classList.add("hide"); }
 function showWarn(ph){ warnId = ph.id; $("#camwarntx").textContent = ph.bad + "."; $("#camwarn").classList.remove("hide"); if (navigator.vibrate) navigator.vibrate(180);
   clearTimeout(warnT); warnT = setTimeout(hideWarn, 8000); }
-function camSetCat(cat, sub, ctx){ S.camCat = cat; S.camSub = sub != null ? sub : CAT[cat].subs[0][0]; S.camCtx = cat === "quality" ? (ctx !== undefined ? ctx : S.camCtx) : null; }
+function camSetCat(cat, sub, ctx){ S.camCat = cat; S.camSub = CAT[cat].seq ? (sub || CAT[cat].subs[0][0]) : ""; S.camCtx = cat === "quality" ? (ctx !== undefined ? ctx : S.camCtx) : null; }
 async function openCam(cat, sub, ctx){
-  if (cat) camSetCat(cat, sub, ctx === undefined ? null : ctx); else if (!S.camSub) camSetCat(S.camCat);
+  if (cat) camSetCat(cat, sub, ctx === undefined ? null : ctx);
   $("#cam").classList.add("on"); renderCamCats(); if (NATIVE) NATIVE.setCam(true);
   try { if (!S._motionAsked && typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function"){ S._motionAsked = true; DeviceMotionEvent.requestPermission().catch(() => {}); } } catch(e){}
   try {
@@ -773,11 +776,12 @@ async function openCam(cat, sub, ctx){
 }
 function closeCam(){ hideWarn(); if (NATIVE) NATIVE.setCam(false); if (stream) stream.getTracks().forEach(t => t.stop()); stream = track = imgCap = null; $("#cam").classList.remove("on"); render(); }
 function renderCamCats(){
-  const cnt = {}, cs = {}; S.photos.forEach(p => { cnt[p.cat] = (cnt[p.cat]||0)+1; const k = p.cat + "|" + (p.sub||""); cs[k] = (cs[k]||0)+1; });
-  const c = CAT[S.camCat], x = S.camCtx, px = x && S.insp.pos.find(p => p.key === x.pos);
+  const cnt = {}; S.photos.forEach(p => { cnt[p.cat] = (cnt[p.cat]||0)+1; });
+  const c = CAT[S.camCat], I = S.insp, x = S.camCtx, px = x && I.pos.find(p => p.key === x.pos);
+  // сверху блоки; ниже — что нужно снять в этом блоке: снимайте подряд и отмечайте нажатием, что уже снято
   $("#camcats").innerHTML = CATS.map(c => `<button data-cc="${c.id}" class="${c.id===S.camCat?"on":""}">${esc(c.short)}<i>${cnt[c.id]||""}</i></button>`).join("") + '<span class="sep"></span>' +
-    c.subs.map(([id, nm]) => `<button data-cs="${id}" class="sub ${id===S.camSub?"on":""}">${esc(nm)}<i>${cs[c.id+"|"+id]||""}</i></button>`).join("") +
-    (px ? `<span id="camctx">${esc(px.name)} · короб/мешок ${x.unit + 1}</span>` : "");
+    c.subs.map(([id, nm]) => { const ok = isShot(I, c.id, id), cur = c.seq && id === S.camSub; return `<button data-cs="${id}" class="sub ${ok ? "on" : ""} ${cur ? "cur" : ""}">${ok ? "✓ " : ""}${esc(nm)}</button>`; }).join("") +
+    `<span id="camctx">${px ? esc(px.name) + " · короб/мешок " + (x.unit + 1) + " · " : ""}${c.seq ? "сейчас снимаем: " + esc((c.subs.find(z => z[0] === S.camSub) || ["",""])[1]) + " — дальше переключится само" : "снимайте подряд, отмечайте снятое"}</span>`;
   const last = S.photos.filter(p => p.insp === S.insp.id).sort((a,b)=>b.ts-a.ts)[0], li = $("#camlast");
   if (last){ li.src = URL.createObjectURL(last.thumb); li.classList.remove("hide"); li.dataset.id = last.id; } else li.classList.add("hide");
 }
@@ -796,8 +800,8 @@ async function shoot(){
     const tf = camTf(); let r = await processImage(await grab(), ts, true, tf);
     if (S.blur !== "off" && r.q.sharp < (BLUR_T[S.blur] ?? BLUR_T.norm)){
       await new Promise(x => setTimeout(x, 150)); const r2 = await processImage(await grab(), ts, true, tf); if (r2.q.sharp > r.q.sharp) r = r2; }
-    const ph = await addPhoto(S.camCat, r.blob, r.thumb, ts, badReason(r.q), {sub:S.camSub, ...(S.camCtx ? {pos:S.camCtx.pos, unit:S.camCtx.unit} : {})});
-    if (CAT[S.camCat].seq){ const ss = CAT[S.camCat].subs, i = ss.findIndex(x => x[0] === S.camSub); S.camSub = ss[(i + 1) % ss.length][0]; } // перевеска: паллет → табло → паспорт по кругу
+    const ph = await addPhoto(S.camCat, r.blob, r.thumb, ts, badReason(r.q), {sub:CAT[S.camCat].seq ? S.camSub : "", ...(S.camCtx ? {pos:S.camCtx.pos, unit:S.camCtx.unit} : {})});
+    if (CAT[S.camCat].seq){ const ss = CAT[S.camCat].subs, i = ss.findIndex(x => x[0] === S.camSub); S.camSub = ss[(i + 1) % ss.length][0]; } // перевеска: Паллет → Табло → Паспорт по кругу
     renderCamCats();
     if (ph.bad) showWarn(ph);
   } catch(e){ toast("Не удалось снять: " + e.message); }
@@ -812,13 +816,14 @@ function vwApply(){ const b = $("#vwimg"), mx = b.clientWidth * (VW.scale - 1) /
 function vwZoom(s){ VW.scale = Math.min(6, Math.max(1, s)); if (VW.scale === 1) VW.tx = VW.ty = 0; vwApply(); }
 function openViewer(id, list){
   VW.list = list || S.photos.slice().sort((a,b)=>a.ts-b.ts); VW.i = Math.max(0, VW.list.findIndex(p => p.id === id));
-  $("#vwcat").innerHTML = CATS.map(c => `<optgroup label="${esc(c.name)}"><option value="${c.id}|">${esc(c.short)} — без отметки</option>${c.subs.map(([id, nm]) => `<option value="${c.id}|${id}">${esc(c.short)}: ${esc(nm)}</option>`).join("")}</optgroup>`).join("");
+  $("#vwcat").innerHTML = CATS.map(c => `<option value="${c.id}|">${esc(c.name)}</option>`).join("");
   $("#vw").classList.add("on"); showVw();
 }
 function showVw(){
   const p = VW.list[VW.i]; if (!p){ closeVw(); return; }
   if (VW.url) URL.revokeObjectURL(VW.url); VW.url = URL.createObjectURL(p.blob);
   const im = $("#vwpic"); im.src = VW.url; VW.scale = 1; VW.tx = VW.ty = 0; im.style.transform = "";
+  $("#vwcat").value = p.cat + "|";
   $("#vwcap").textContent = `${VW.i+1}/${VW.list.length} · ${p.name.replace("TimePhoto_","")}` + (p.unit != null && S.insp.pos.find(x => x.key === p.pos) ? ` · ${S.insp.pos.find(x => x.key === p.pos).name}, короб/мешок ${p.unit + 1}` : "") + (p.bad ? ` · ${p.bad}` : ""); $("#vwcat").value = p.cat + "|" + (p.sub || "");
   $("#vwcap").style.color = p.bad ? "#ff8a80" : ""; $("#vwok").classList.toggle("hide", !p.bad);
 }
@@ -852,13 +857,13 @@ function closeVw(){ $("#vw").classList.remove("on"); if ($("#cam").classList.con
 // ---------- экраны ----------
 const TABS = [["head","Шапка"],["gen","Общий вид"],["pos","Качество"],["tl","Перевеска"],["close","Закрытие"],["docs","Документы"],["photo","Фото"],["done","Выгрузка"]];
 const TAB_CATS = {gen:["general"], pos:["quality"], tl:["weight","perev"], close:["close"], docs:["docs"]}; // какие блоки фото относятся к разделу
-function photoBlock(I, ids, title){ // блок фото раздела: отметки видов (нажатие — камера), галерея, миниатюры с удалением
-  const cs = {}; S.photos.forEach(p => { const k = p.cat + "|" + (p.sub||""); cs[k] = (cs[k]||0)+1; }); let h = "";
-  for (const id of ids){ const c = CAT[id], list = S.photos.filter(p => p.cat === id).sort((a,b)=>a.ts-b.ts), un = cs[id + "|"] || 0;
-    h += `<div class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">${esc(title && ids.length === 1 ? title : "Фото: " + c.name)} <span class="mut">· ${list.length}</span></h2><button class="btn s" data-act="gal" data-v="${id}">+ Из галереи</button></div>
-      <div class="subs">${c.subs.map(([sb, nm]) => { const n = cs[id+"|"+sb] || 0, req = subReq(I, id, sb);
-        return `<button data-act="cam" data-v="${id}" data-s="${sb}" class="${n ? "have" : req ? "miss" : ""}">${CAM_IC} ${esc(nm)}<i>${n || (req ? "нет" : "")}</i></button>`; }).join("")}</div>
-      ${un ? `<div class="mut" style="margin:-2px 0 8px">Без отметки вида: ${un} — откройте фото и выберите вид внизу.</div>` : ""}
+function photoBlock(I, ids, title){ // блок фото раздела: съёмка подряд, галерея, отметки «что снято», миниатюры с удалением
+  let h = "";
+  for (const id of ids){ const c = CAT[id], list = S.photos.filter(p => p.cat === id).sort((a,b)=>a.ts-b.ts);
+    h += `<div class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">${esc(title && ids.length === 1 ? title : "Фото: " + c.name)} <span class="mut">· ${list.length}</span></h2><button class="btn s p" data-act="cam" data-v="${id}">${CAM_IC} Снять</button><button class="btn s" data-act="gal" data-v="${id}">+ Из галереи</button></div>
+      <div class="mut" style="margin:-2px 0 6px">Снимайте всё подряд. Потом отметьте нажатием, что снято, — красным видно, чего не хватает.</div>
+      <div class="subs">${c.subs.map(([sb, nm]) => { const ok = list.length > 0 && isShot(I, id, sb), req = subReq(I, id, sb);
+        return `<button data-act="shot" data-v="${id}" data-s="${sb}" class="${ok ? "have" : req ? "miss" : ""}">${ok ? "✓ " : ""}${esc(nm)}<i>${ok ? "" : req ? "нет" : ""}</i></button>`; }).join("")}</div>
       <div class="thumbs">${list.map(p => `<div class="th"><img data-act="view" data-id="${p.id}" data-src="${p.id}" class="${p.bad ? "bad" : ""}" alt=""><button data-act="phDel" data-id="${p.id}" aria-label="Удалить фото">✕</button></div>`).join("")}</div></div>`; }
   return h; }
 function topBar(title, sub, back){ return `<div class="top">${back ? `<button class="ib" data-act="${back}">‹</button>` : ""}<h1>${esc(title)}${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</h1>${S.view==="home" ? `<button class="ib" data-act="settings" title="Настройки">⚙</button>` : ""}</div>`; }
@@ -1025,7 +1030,7 @@ function tabTL(){
   return h;
 }
 function tabPhoto(){
-  const I = S.insp; return `<div class="mut" style="margin-bottom:8px">Все фото инспекции по блокам. Нажмите на отметку — откроется камера для этого вида; «+ Из галереи» — добавить готовые фото; ✕ на фото — удалить. Красным отмечено то, чего ещё нет.</div>` + photoBlock(I, CATS.map(c => c.id)); }
+  const I = S.insp; return `<div class="mut" style="margin-bottom:8px">Все фото инспекции по блокам. «Снять» — камера, «+ Из галереи» — добавить готовые фото, ✕ на фото — удалить. Отметки: зелёная ✓ — снято, красная — ещё нет (нажмите, чтобы отметить).</div>` + photoBlock(I, CATS.map(c => c.id)); }
 function tabDone(){
   const {errs, warns, cnt} = checks(), I = S.insp;
   let h = "";
@@ -1079,6 +1084,7 @@ document.addEventListener("click", async e => {
   else if (a === "create"){ if (!S.expert){ toast("Сначала укажите эксперта в настройках"); return; } S.insp = fixInsp(newInspection([...NEW.sel])); S.photos = []; S.ui = {}; await DB.put("insp", S.insp); S.view = "insp"; S.tab = "head"; render(); window.scrollTo(0,0); }
   else if (a === "open"){ S.insp = fixInsp(await DB.get("insp", el.dataset.id)); S.photos = (await DB.byInsp(S.insp.id)).map(fixPhoto); S.ui = {}; S.view = "insp"; S.tab = S.tab || "head"; render(); window.scrollTo(0,0); }
   else if (a === "tab"){ S.tab = v; await render(); window.scrollTo(0,0); const t = document.querySelector(".tabs button.on"); if (t && t.scrollIntoView) t.scrollIntoView({inline:"center", block:"nearest"}); }
+  else if (a === "shot"){ if (!S.photos.some(p => p.cat === v)){ toast("Сначала сделайте фото в этом блоке"); return; } toggleShot(v, el.dataset.s); render(); }
   else if (a === "phDel"){ if (!confirm("Удалить это фото?")) return; const id = el.dataset.id; await DB.del("photos", id); S.photos = S.photos.filter(x => x.id !== id); touch(); render(); }
   else if (a === "cam"){ const tc = TAB_CATS[S.tab]; if (v) openCam(v, el.dataset.s); else if (S.tab === "pos") openCam("quality", "q", null); else if (S.tab === "tl") openCam("perev"); else if (tc) openCam(tc[0]); else openCam(); }
   else if (a === "camUnit"){ const p = S.insp.pos[+el.dataset.i]; openCam("quality", "q", {pos:p.key, unit:+el.dataset.j}); }
@@ -1107,7 +1113,9 @@ document.addEventListener("click", async e => {
     for (const p of S.photos) await DB.del("photos", p.id); await DB.del("insp", S.insp.id); S.view = "home"; S.insp = null; S.photos = []; render(); }
 });
 $("#camcats").addEventListener("click", e => { const b = e.target.closest("[data-cc]"), s2 = e.target.closest("[data-cs]");
-  if (b){ camSetCat(b.dataset.cc); renderCamCats(); } else if (s2){ S.camSub = s2.dataset.cs; renderCamCats(); } });
+  if (b){ camSetCat(b.dataset.cc); renderCamCats(); } else if (s2){ if (CAT[S.camCat].seq) S.camSub = s2.dataset.cs; else toggleShot(S.camCat, s2.dataset.cs); renderCamCats(); } });
+function toggleShot(cat, sub){ const I = S.insp, k = cat + "|" + sub; I.shot = I.shot || {};
+  if (isShot(I, cat, sub)){ delete I.shot[k]; for (const p of S.photos) if (p.cat === cat && p.sub === sub){ p.sub = ""; DB.put("photos", p); } } else I.shot[k] = true; touch(); }
 $("#shut").addEventListener("click", shoot);
 $("#camclose").addEventListener("click", closeCam);
 $("#shrx").addEventListener("click", () => { $("#shr").classList.add("hide"); SHR = []; });
