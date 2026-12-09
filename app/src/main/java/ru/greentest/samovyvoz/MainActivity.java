@@ -3,10 +3,18 @@ package ru.greentest.samovyvoz;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
 import android.util.Base64;
 import android.view.KeyEvent;
 import android.webkit.JavascriptInterface;
@@ -24,8 +32,11 @@ import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 
 /** Оболочка: показывает assets/index.html, даёт камеру, выбор файлов, «Поделиться», съёмку кнопкой громкости. */
 public class MainActivity extends Activity {
@@ -150,23 +161,44 @@ public class MainActivity extends Activity {
         });
     }
 
+    private static String mimeOf(String name) {
+        String n = name.toLowerCase();
+        if (n.endsWith(".pdf")) return "application/pdf";
+        if (n.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (n.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if (n.endsWith(".zip")) return "application/zip";
+        return "application/octet-stream";
+    }
+
+    /** Мост для страницы: файл передаётся частями (begin → chunk… → end), затем shareAll / openLast / finishPrint. */
     private class Bridge {
+        private final ArrayList<File> ready = new ArrayList<>();
+
         @JavascriptInterface
         public void setCam(boolean on) {
             camOpen = on;
         }
 
+        /** Начать новую передачу: убрать прежние временные файлы. */
+        @JavascriptInterface
+        public synchronized void reset() {
+            closeOut();
+            ready.clear();
+            File[] old = new File(getCacheDir(), "export").listFiles();
+            if (old != null) for (File f : old) f.delete();
+        }
+
         @JavascriptInterface
         public synchronized void begin(String name) {
+            closeOut();
             try {
                 File dir = new File(getCacheDir(), "export");
                 dir.mkdirs();
-                File[] old = dir.listFiles();
-                if (old != null) for (File f : old) f.delete();
                 outFile = new File(dir, name.replaceAll("[\\\\/:*?\"<>|]", " "));
                 out = new FileOutputStream(outFile);
             } catch (Exception e) {
                 out = null;
+                outFile = null;
             }
         }
 
@@ -175,33 +207,161 @@ public class MainActivity extends Activity {
             try {
                 if (out != null) out.write(Base64.decode(b64, Base64.DEFAULT));
             } catch (Exception e) {
-                out = null;
+                closeOut();
+                outFile = null;
             }
         }
 
+        /** Файл передан целиком. */
         @JavascriptInterface
-        public synchronized void finish() {
-            final boolean ok = out != null;
+        public synchronized void end() {
+            boolean ok = out != null && outFile != null;
+            closeOut();
+            if (ok) ready.add(outFile);
+            outFile = null;
+        }
+
+        private void closeOut() {
             try {
                 if (out != null) out.close();
             } catch (Exception ignored) {
             }
             out = null;
-            final File f = outFile;
+        }
+
+        private synchronized ArrayList<File> take() {
+            ArrayList<File> list = new ArrayList<>(ready);
+            ready.clear();
+            return list;
+        }
+
+        /** Отправить переданные файлы через системное «Поделиться». */
+        @JavascriptInterface
+        public void shareAll() {
+            final ArrayList<File> files = take();
             runOnUiThread(() -> {
-                if (!ok || f == null) {
-                    Toast.makeText(MainActivity.this, "Не удалось сохранить архив (мало места?)", Toast.LENGTH_LONG).show();
+                if (files.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Не удалось сохранить файл (мало места?)", Toast.LENGTH_LONG).show();
                     return;
                 }
-                Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
-                Intent i = new Intent(Intent.ACTION_SEND);
-                i.setType("application/zip");
-                i.putExtra(Intent.EXTRA_STREAM, u);
-                i.putExtra(Intent.EXTRA_SUBJECT, f.getName());
-                i.setClipData(ClipData.newRawUri(f.getName(), u));
+                ArrayList<Uri> uris = new ArrayList<>();
+                String type = null;
+                for (File f : files) {
+                    uris.add(FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f));
+                    String m = mimeOf(f.getName());
+                    type = type == null || type.equals(m) ? m : "*/*";
+                }
+                Intent i;
+                if (uris.size() == 1) {
+                    i = new Intent(Intent.ACTION_SEND);
+                    i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                    i.putExtra(Intent.EXTRA_SUBJECT, files.get(0).getName());
+                } else {
+                    i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                i.setType(type);
+                ClipData clip = ClipData.newRawUri(files.get(0).getName(), uris.get(0));
+                for (int k = 1; k < uris.size(); k++) clip.addItem(new ClipData.Item(uris.get(k)));
+                i.setClipData(clip);
                 i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(i, "Отправить архив"));
+                startActivity(Intent.createChooser(i, "Отправить"));
             });
+        }
+
+        /** Открыть последний переданный файл в подходящем приложении (Word, Excel) — оттуда его печатают. */
+        @JavascriptInterface
+        public void openLast() {
+            final ArrayList<File> files = take();
+            runOnUiThread(() -> {
+                if (files.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Не удалось сохранить файл (мало места?)", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                File f = files.get(files.size() - 1);
+                Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(u, mimeOf(f.getName()));
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(i, "Открыть"));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "На телефоне нет приложения для файлов Word/Excel", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        /** Для прежних версий страницы: один файл — сразу «Поделиться». */
+        @JavascriptInterface
+        public void finish() {
+            end();
+            shareAll();
+        }
+
+        /** PDF — на системную печать (принтер или «Сохранить как PDF»). */
+        @JavascriptInterface
+        public void finishPrint(final boolean landscape) {
+            end();
+            final ArrayList<File> files = take();
+            runOnUiThread(() -> {
+                if (files.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Не удалось подготовить документ к печати", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                File f = files.get(files.size() - 1);
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                    PrintAttributes attrs = new PrintAttributes.Builder()
+                            .setMediaSize(landscape ? PrintAttributes.MediaSize.ISO_A4.asLandscape() : PrintAttributes.MediaSize.ISO_A4.asPortrait())
+                            .build();
+                    pm.print(f.getName(), new PdfFileAdapter(f), attrs);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Печать недоступна на этом телефоне", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+    }
+
+    /** Отдаёт готовый PDF-файл системе печати без изменений. */
+    private static class PdfFileAdapter extends PrintDocumentAdapter {
+        private final File file;
+
+        PdfFileAdapter(File file) {
+            this.file = file;
+        }
+
+        @Override
+        public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes, CancellationSignal cancellationSignal,
+                             LayoutResultCallback callback, Bundle extras) {
+            if (cancellationSignal.isCanceled()) {
+                callback.onLayoutCancelled();
+                return;
+            }
+            PrintDocumentInfo info = new PrintDocumentInfo.Builder(file.getName())
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .build();
+            callback.onLayoutFinished(info, !newAttributes.equals(oldAttributes));
+        }
+
+        @Override
+        public void onWrite(PageRange[] pages, ParcelFileDescriptor destination, CancellationSignal cancellationSignal,
+                            WriteResultCallback callback) {
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream os = new FileOutputStream(destination.getFileDescriptor())) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (cancellationSignal.isCanceled()) {
+                        callback.onWriteCancelled();
+                        return;
+                    }
+                    os.write(buf, 0, n);
+                }
+                callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+            } catch (Exception e) {
+                callback.onWriteFailed(e.getMessage());
+            }
         }
     }
 }
