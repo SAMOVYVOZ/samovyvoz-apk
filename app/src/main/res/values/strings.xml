@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">Самовывоз эксперт</string></resources>
+<resources>
+    <string name="app_name">Samovyvoz Inspection</string>
+    <string name="launcher_name">SV Inspection</string>
+</resources>

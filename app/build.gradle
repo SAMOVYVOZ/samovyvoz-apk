@@ -7,7 +7,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode((project.findProperty("verCode") ?: "1") as int)
-        versionName "0.11." + (project.findProperty("verCode") ?: "1")
+        versionName "0.13." + (project.findProperty("verCode") ?: "1")
     }
     signingConfigs {
         // постоянный ключ в репозитории: каждая новая сборка ставится поверх старой без удаления данных
