@@ -1,22 +1,32 @@
-plugins { id "com.android.application" }
-android {
-    namespace "ru.greentest.samovyvoz"
-    compileSdk 34
-    defaultConfig {
-        applicationId "ru.greentest.samovyvoz"
-        minSdk 24
-        targetSdk 34
-        versionCode((project.findProperty("verCode") ?: "1") as int)
-        versionName "0.11." + (project.findProperty("verCode") ?: "1")
-    }
-    signingConfigs {
-        // постоянный ключ в репозитории: каждая новая сборка ставится поверх старой без удаления данных
-        debug { storeFile file("debug.keystore"); storePassword "android"; keyAlias "androiddebugkey"; keyPassword "android" }
-    }
-    buildTypes { debug { signingConfig signingConfigs.debug } }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-}
-dependencies {
-    implementation "androidx.webkit:webkit:1.11.0"
-    implementation "androidx.core:core:1.13.1"
-}
+name: Сборка APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Сборка
+        run: gradle assembleDebug --no-daemon -PverCode=${{ github.run_number }}
+      - name: Имя файла
+        run: cp app/build/outputs/apk/debug/app-debug.apk samovyvoz-expert-${{ github.run_number }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samovyvoz-expert-apk
+          path: samovyvoz-expert-*.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Сборка ${{ github.run_number }}
+          files: samovyvoz-expert-*.apk
