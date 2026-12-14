@@ -269,6 +269,41 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Отправить переданные файлы письмом: адрес, тема и текст уже заполнены, эксперту остаётся нажать «Отправить». */
+        @JavascriptInterface
+        public void mailAll(final String to, final String subject, final String body) {
+            final ArrayList<File> files = take();
+            runOnUiThread(() -> {
+                if (files.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Не удалось сохранить файл (мало места?)", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                ArrayList<Uri> uris = new ArrayList<>();
+                for (File f : files) uris.add(FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f));
+                Intent i;
+                if (uris.size() == 1) {
+                    i = new Intent(Intent.ACTION_SEND);
+                    i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                i.setType("message/rfc822");
+                i.putExtra(Intent.EXTRA_EMAIL, new String[]{to});
+                i.putExtra(Intent.EXTRA_SUBJECT, subject);
+                i.putExtra(Intent.EXTRA_TEXT, body);
+                ClipData clip = ClipData.newRawUri(files.get(0).getName(), uris.get(0));
+                for (int k = 1; k < uris.size(); k++) clip.addItem(new ClipData.Item(uris.get(k)));
+                i.setClipData(clip);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(i, "Отправить письмо"));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "На телефоне нет почтового приложения", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
         /** Открыть последний переданный файл в подходящем приложении (Word, Excel) — оттуда его печатают. */
         @JavascriptInterface
         public void openLast() {
